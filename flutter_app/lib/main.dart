@@ -109,6 +109,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
   List<Map<String, dynamic>> gpsRoutes = [];
   Map<String, dynamic> gpsAudioIndex = {};
   Map<String, dynamic> recordings = {},
+      lihaoRecordings = {},
       baoluRecordings = {},
       external = {},
       prefs = {};
@@ -154,6 +155,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
   StreamSubscription<Position>? gpsPositionSubscription;
   String? gpsDetectLastStopKey;
   String gpsDetectStatus = '';
+  double? gpsSpeedKmh;
   String gpsStatus = '尚未開始定位';
   String? gpsLastAnnouncedKey;
   String query = '', status = '', error = '';
@@ -192,6 +194,9 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
           .toList();
       catalog = jsonDecode(data['catalog']);
       recordings = jsonDecode(data['audio']);
+      lihaoRecordings = jsonDecode(
+        await rootBundle.loadString('assets/phone/audio.json'),
+      );
       final gpsData = jsonDecode(
         await rootBundle.loadString('assets/phone/gps_stops.json'),
       ) as Map<String, dynamic>;
@@ -250,6 +255,14 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
   }
 
   void onGpsLocation(Map<String, dynamic> point) {
+    final speed = (point['speed'] as num?)?.toDouble();
+    if (speed != null && speed.isFinite && speed >= 0) {
+      final speedKmh = speed * 3.6;
+      if (gpsSpeedKmh == null || (gpsSpeedKmh! - speedKmh).abs() >= .1) {
+        gpsSpeedKmh = speedKmh;
+        if (mounted) setState(() {});
+      }
+    }
     if (gpsDetectMode && !gpsMode) {
       onPlaybackGpsLocation(point);
       return;
@@ -258,8 +271,6 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     final latitude = (point['latitude'] as num?)?.toDouble();
     final longitude = (point['longitude'] as num?)?.toDouble();
     if (latitude == null || longitude == null) return;
-    final requested = gpsRouteController.text.trim();
-    final filterRoute = requested.isNotEmpty && requested != '999';
     final cosLatitude = math.cos(latitude * math.pi / 180);
     Map<String, dynamic>? bestRoute;
     Map<String, dynamic>? bestStop;
@@ -267,9 +278,6 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     var bestIndex = 0;
     var bestDistance = double.infinity;
     for (final candidateRoute in gpsRoutes) {
-      if (filterRoute && candidateRoute['label'].toString() != requested) {
-        continue;
-      }
       final directions = Map<String, dynamic>.from(
         candidateRoute['directions'] as Map,
       );
@@ -374,7 +382,9 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     final stopName = stop['name']?.toString() ?? stops[closestIndex];
     final key = '${route.id}/$way/${stop['stopId'] ?? stopName}';
     if (mounted) {
-      setState(() => gpsDetectStatus = '$stopName · 約 ${closestDistance.round()} 公尺');
+      setState(
+        () => gpsDetectStatus = '$stopName · 約 ${closestDistance.round()} 公尺',
+      );
     }
     if (key == gpsDetectLastStopKey || speaking) return;
     gpsDetectLastStopKey = key;
@@ -398,6 +408,8 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
       return true;
     }
     if (packaged is String && packaged.isNotEmpty) return true;
+    final lihaoPath = lihaoRecordings[station];
+    if (lihaoPath is String && lihaoPath.isNotEmpty) return true;
     final baoluPath = baoluAudioForStation(station);
     return baoluPath != null && baoluPath.isNotEmpty;
   }
@@ -432,35 +444,38 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
             permission == LocationPermission.deniedForever) {
           throw PlatformException(code: 'permission', message: '請允許網頁使用定位');
         }
-        gpsPositionSubscription = Geolocator.getPositionStream(
-          locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.high,
-            distanceFilter: 5,
-          ),
-        ).listen(
-          (position) => onGpsLocation({
-            'latitude': position.latitude,
-            'longitude': position.longitude,
-          }),
-          onError: (Object error) {
-            if (mounted) setState(() => gpsDetectStatus = 'GPS 定位失敗：$error');
-          },
-        );
+        gpsPositionSubscription =
+            Geolocator.getPositionStream(
+              locationSettings: const LocationSettings(
+                accuracy: LocationAccuracy.high,
+                distanceFilter: 5,
+              ),
+            ).listen(
+              (position) => onGpsLocation({
+                'latitude': position.latitude,
+                'longitude': position.longitude,
+                'speed': position.speed,
+              }),
+              onError: (Object error) {
+                if (mounted) {
+                  setState(() => gpsDetectStatus = 'GPS 定位失敗：$error');
+                }
+              },
+            );
       }
       if (mounted) setState(() => gpsDetectStatus = 'GPS 偵測中 · 等待 100 公尺內站牌');
     } on PlatformException catch (error) {
       await stopPlaybackGpsDetection();
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.message ?? '無法啟動 GPS 偵測')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.message ?? '無法啟動 GPS 偵測')));
       }
     } catch (error) {
       await stopPlaybackGpsDetection();
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('無法啟動 GPS 偵測：$error')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('無法啟動 GPS 偵測：$error')));
       }
     }
   }
@@ -504,27 +519,35 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     }
     String? bundledPath;
     if (localCompanyAudio == null) {
-      if (integer('audioBrand', 0) == 1) {
-        final path = baoluAudioForStation(station);
-        if (path != null) {
-          final fullPath = 'phone/baolu_stations/$path';
-          if (await asset(fullPath) != null) bundledPath = fullPath;
-        }
-      } else {
-        final path = recordings[station];
-        if (path is String) {
-          final fullPath = 'phone/audio/$path';
-          if (await asset(fullPath) != null) bundledPath = fullPath;
-        }
+      final baoluPath = baoluAudioForStation(station);
+      final lihaoPath = lihaoRecordings[station] as String?;
+      final primaryPath = integer('audioBrand', 0) == 1
+          ? (baoluPath == null ? null : 'phone/baolu_stations/$baoluPath')
+          : (lihaoPath == null ? null : 'phone/audio/$lihaoPath');
+      final fallbackPath = integer('audioBrand', 0) == 1
+          ? (lihaoPath == null ? null : 'phone/audio/$lihaoPath')
+          : (baoluPath == null ? null : 'phone/baolu_stations/$baoluPath');
+      if (primaryPath != null && await asset(primaryPath) != null) {
+        bundledPath = primaryPath;
+      } else if (fallbackPath != null && await asset(fallbackPath) != null) {
+        bundledPath = fallbackPath;
       }
     }
     if (localCompanyAudio == null && bundledPath == null) {
       if (mounted) setState(() => gpsStatus = '$station · 沒有音檔，僅顯示站名');
       return;
     }
-    if (integer('audioBrand', 0) == 1) {
+    final useBaoluPrompt =
+        integer('audioBrand', 0) == 1 &&
+        (localCompanyAudio != null ||
+            bundledPath?.startsWith('phone/baolu_stations/') == true);
+    final useLihaoPrompt =
+        integer('audioBrand', 0) == 0 &&
+        (localCompanyAudio != null ||
+            bundledPath?.startsWith('phone/audio/') == true);
+    if (useBaoluPrompt) {
       await playFile('phone/baolu/approaching.mp3');
-    } else {
+    } else if (useLihaoPrompt) {
       final voice = lihaoVoiceForRoute(foundRoute['id'].toString()) ?? 13;
       await playFile('phone/lihao_prompts/voice$voice-arriving.wav');
     }
@@ -545,14 +568,6 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
   }
 
   Future<void> startGps(BuildContext c) async {
-    final requested = gpsRouteController.text.trim();
-    if (requested.isNotEmpty &&
-        requested != '999' &&
-        !gpsRoutes.any((r) => r['label'].toString() == requested)) {
-      ScaffoldMessenger.of(c)
-          .showSnackBar(const SnackBar(content: Text('資料中找不到這個路線，請確認路線編號')));
-      return;
-    }
     await stop();
     gpsLastAnnouncedKey = null;
     gpsOutsideCount = 0;
@@ -688,58 +703,65 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
 
   Future<void> announce() async {
     final baolu = integer('audioBrand', 0) == 1;
-    if (baolu && !baoluArrivalPhase) {
+    final station = stops[index];
+    final packaged = recordings[station];
+    final audioPaths = <String>[];
+    if (packaged is Map) {
+      final order = baolu
+          ? const ['zh', 'en', 'tw', 'hk']
+          : const ['zh', 'tw', 'hk', 'en'];
+      for (final language in order) {
+        final path = packaged[language];
+        if (path is String && path.isNotEmpty) {
+          final bundled =
+              'phone/company_resources/${(prefs['companyPackage'] as String?) ?? 'danan'}/audio/$path';
+          if (await asset(bundled) != null) audioPaths.add(bundled);
+        }
+      }
+    }
+    if (audioPaths.isEmpty) {
+      final lihao =
+          lihaoRecordings[station] as String? ??
+          (packaged is String ? packaged : null);
+      final baoluPath = baoluAudioForStation(station);
+      final primary = baolu ? baoluPath : lihao;
+      final fallback = baolu ? lihao : baoluPath;
+      final primaryAsset = primary == null
+          ? null
+          : baolu
+          ? 'phone/baolu_stations/$primary'
+          : 'phone/audio/$primary';
+      final fallbackAsset = fallback == null
+          ? null
+          : baolu
+          ? 'phone/audio/$fallback'
+          : 'phone/baolu_stations/$fallback';
+      if (primaryAsset != null && await asset(primaryAsset) != null) {
+        audioPaths.add(primaryAsset);
+      } else if (fallbackAsset != null && await asset(fallbackAsset) != null) {
+        audioPaths.add(fallbackAsset);
+        if (mounted) {
+          setState(() => status = baolu ? '寶錄缺檔，改播立皓音檔' : '立皓缺檔，改播寶錄音檔');
+        }
+      }
+    }
+    if (audioPaths.isEmpty) {
+      if (mounted) setState(() => status = '此站尚缺錄音，僅顯示站名');
+    } else if (baolu && !baoluArrivalPhase) {
       // 寶錄第一階段：910=下一站。
       await playFile('phone/baolu/next.mp3');
     } else if (!baolu) {
       final voice = lihaoVoiceForRoute(route.id);
       await playFile(
         voice == null
-            ? 'phone/lihao_prompts/voice13-next.wav'
+            ? 'phone/lihao_prompts/voice13-${baoluArrivalPhase ? 'arriving' : 'next'}.wav'
             : 'phone/lihao_prompts/voice$voice-${baoluArrivalPhase ? 'arriving' : 'next'}.wav',
       );
     }
-    final packaged = recordings[stops[index]];
-    if (packaged is Map) {
-      final order = baolu
-          ? const ['zh', 'en', 'tw', 'hk']
-          : const ['zh', 'tw', 'hk', 'en'];
-      var played = false;
-      for (final language in order) {
-        final path = packaged[language];
-        if (path is String && path.isNotEmpty) {
-          played = true;
-          await playFile(
-            'phone/company_resources/${(prefs['companyPackage'] as String?) ?? 'danan'}/audio/$path',
-          );
-        }
-      }
-      if (!played && mounted) {
-        setState(() => status = '此站尚缺錄音，仍可繼續切站');
-      }
-    } else {
-      final primary = (baolu
-          ? baoluAudioForStation(stops[index])
-          : packaged as String?);
-      final fallback = (baolu
-          ? packaged as String?
-          : baoluRecordings[stops[index]] as String?);
-      if (primary != null && primary.isNotEmpty) {
-        await playFile(
-          baolu ? 'phone/baolu_stations/$primary' : 'phone/audio/$primary',
-        );
-      } else if (fallback != null && fallback.isNotEmpty) {
-        await playFile(
-          baolu ? 'phone/audio/$fallback' : 'phone/baolu_stations/$fallback',
-        );
-        if (mounted) {
-          setState(() => status = baolu ? '寶錄缺檔，改播立皓音檔' : '立皓缺檔，改播寶錄音檔');
-        }
-      } else if (mounted) {
-        setState(() => status = '此站尚缺錄音，仍可繼續切站');
-      }
+    for (final path in audioPaths) {
+      await playFile(path);
     }
-    if (baolu && baoluArrivalPhase) {
+    if (baolu && baoluArrivalPhase && audioPaths.isNotEmpty) {
       // 寶錄第二階段：同站再次播報後播放 911=到了。
       await playFile('phone/baolu/arrived.mp3');
     }
@@ -1113,7 +1135,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
                     keyboardType: TextInputType.text,
                     decoration: const InputDecoration(
                       labelText: '路線編號',
-                      helperText: '預設 999，依定位自動判斷；輸入路線可限定該路線',
+                      helperText: '預設 999，僅供顯示；站牌依 GPS 定位自動搜尋',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -1723,6 +1745,11 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
                             showClock: boolean('showClock', true),
                             seconds: boolean('showSeconds', true),
                             showMap: !gpsMode,
+                            showSpeed: gpsMode || gpsDetectMode,
+                            speedKmh: gpsSpeedKmh,
+                            routeLabelOverride: gpsMode
+                                ? gpsRouteController.text.trim()
+                                : null,
                           ),
                   ),
                   if (gpsMode && displayRoute != null)
@@ -1740,7 +1767,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
                             vertical: 7,
                           ),
                           child: Text(
-                            '${displayRoute.label}  ·  $gpsStatus',
+                            '${gpsRouteController.text.trim().isEmpty ? displayRoute.label : gpsRouteController.text.trim()}  ·  $gpsStatus',
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 20,
@@ -1790,7 +1817,8 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
                                         gpsDetectMode ? '停止GPS' : 'GPS偵測',
                                         speaking && !gpsDetectMode
                                             ? null
-                                            : () => togglePlaybackGpsDetection(c),
+                                            : () =>
+                                                  togglePlaybackGpsDetection(c),
                                       ),
                                       (
                                         '選擇路線',
@@ -1873,7 +1901,9 @@ class StationDisplay extends StatefulWidget {
   final List<String> stops;
   final int index, way, theme;
   final BusRoute route;
-  final bool showClock, seconds, showMap;
+  final bool showClock, seconds, showMap, showSpeed;
+  final double? speedKmh;
+  final String? routeLabelOverride;
   const StationDisplay({
     super.key,
     required this.stops,
@@ -1884,6 +1914,9 @@ class StationDisplay extends StatefulWidget {
     required this.showClock,
     required this.seconds,
     this.showMap = true,
+    this.showSpeed = false,
+    this.speedKmh,
+    this.routeLabelOverride,
   });
   @override
   State<StationDisplay> createState() => StationDisplayState();
@@ -1898,6 +1931,16 @@ class StationDisplayState extends State<StationDisplay>
   double start = 0, target = 0;
   int changed = 0;
   final watch = Stopwatch()..start();
+  Color routeBadgeColor(String label) {
+    if (label.startsWith('紅')) return const Color(0xffed302e);
+    if (label.startsWith('藍')) return const Color(0xff1688e8);
+    if (label.startsWith('棕')) return const Color(0xffa56b38);
+    if (label.startsWith('綠')) return const Color(0xff2d9c58);
+    if (label.startsWith('橘')) return const Color(0xffff941f);
+    if (label.startsWith('黃')) return const Color(0xffffc928);
+    return const Color(0xffff3030);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1934,7 +1977,12 @@ class StationDisplayState extends State<StationDisplay>
           math.max(1, size.maxHeight - 42) / 560,
         );
         final w = 1920 * scale, h = 560 * scale;
-        String map = widget.route.mapId;
+        final routeLabel = widget.routeLabelOverride?.isNotEmpty == true
+            ? widget.routeLabelOverride!
+            : widget.route.label;
+        String map = widget.routeLabelOverride == null
+            ? widget.route.mapId
+            : '';
         if (widget.way == 1 && map.endsWith('0A')) {
           map = '${map.substring(0, map.length - 1)}B';
         }
@@ -1953,7 +2001,7 @@ class StationDisplayState extends State<StationDisplay>
                     ),
                   ),
                 ),
-                if (widget.showMap)
+                if (widget.showMap || widget.showSpeed)
                   Positioned(
                     left: 0,
                     top: 60 * scale,
@@ -1971,11 +2019,11 @@ class StationDisplayState extends State<StationDisplay>
                                     horizontal: 14 * scale,
                                   ),
                                   child: Text(
-                                    widget.route.label,
+                                    routeLabel,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      color: const Color(0xffff3030),
+                                      color: routeBadgeColor(routeLabel),
                                       fontSize: 84 * scale,
                                       fontWeight: FontWeight.w800,
                                     ),
@@ -2086,23 +2134,38 @@ class StopsPainter extends CustomPainter {
     );
     final now = DateTime.now();
     String two(int n) => n.toString().padLeft(2, '0');
-    text(
-      c,
-      '${now.year}年${two(now.month)}月${two(now.day)}日',
-      10,
-      505,
-      60,
-      light ? const Color(0xff14745a) : const Color(0xff3fab8b),
-    );
-    if (data.showClock) {
+    final clockColor = light
+        ? const Color(0xff14745a)
+        : const Color(0xff3fab8b);
+    if (data.showSpeed) {
+      text(c, '目前車速', 10, 505, 46, clockColor);
       text(
         c,
-        '${two(now.hour)}:${two(now.minute)}${data.seconds ? ':${two(now.second)}' : ''}',
+        '${data.speedKmh?.round() ?? '--'} km/h',
         10,
         555,
         48,
-        light ? const Color(0xff14745a) : const Color(0xff3fab8b),
+        clockColor,
       );
+    } else {
+      text(
+        c,
+        '${now.year}年${two(now.month)}月${two(now.day)}日',
+        10,
+        505,
+        60,
+        clockColor,
+      );
+      if (data.showClock) {
+        text(
+          c,
+          '${two(now.hour)}:${two(now.minute)}${data.seconds ? ':${two(now.second)}' : ''}',
+          10,
+          555,
+          48,
+          clockColor,
+        );
+      }
     }
     c.save();
     c.clipRect(const Rect.fromLTRB(716, 0, 1860, 560));
