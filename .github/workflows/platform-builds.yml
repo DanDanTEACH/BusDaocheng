@@ -13,7 +13,7 @@ jobs:
   web:
     runs-on: ubuntu-latest
     environment:
-      name: github-pages
+      name: ${{ github.ref == 'refs/heads/main' && 'github-pages' || 'release-build' }}
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +38,7 @@ jobs:
           name: github-pages-${{ github.run_attempt }}
           path: site
       - name: Deploy GitHub Pages
+        if: github.ref == 'refs/heads/main'
         id: deployment
         uses: actions/deploy-pages@v4
         with:
