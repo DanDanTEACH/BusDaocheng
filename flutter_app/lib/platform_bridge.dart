@@ -31,7 +31,32 @@ class BusPlatform {
   }
 
   Future<T?> invokeMethod<T>(String method, [dynamic args]) async {
-    if (usesAndroid) return nativeBridge.invokeMethod<T>(method, args);
+    if (usesAndroid) {
+      if (method == 'downloadCompany') {
+        return nativeBridge.invokeMethod<T>('downloadCompanyPackage', args);
+      }
+      if (method == 'playCompanyAudio') {
+        final local = await nativeBridge.invokeMethod<String>(
+          'companyAssetForCompany',
+          args,
+        );
+        if (local == null) return null;
+        return nativeBridge.invokeMethod<T>('playLocalFile', local);
+      }
+      if (method == 'ensureCompanyFolder' || method == 'companyPackageStatus') {
+        return nativeBridge.invokeMethod<T>(method, args);
+      }
+      if (method == 'play') {
+        final local = await nativeBridge.invokeMethod<String>(
+          'companyAsset',
+          args as String,
+        );
+        if (local != null) {
+          return nativeBridge.invokeMethod<T>('playLocalFile', local);
+        }
+      }
+      return nativeBridge.invokeMethod<T>(method, args);
+    }
     dynamic value;
     switch (method) {
       case 'asset':
