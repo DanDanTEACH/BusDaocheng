@@ -284,10 +284,10 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
         }
       }
     }
-    if (bestRoute == null || bestStop == null || bestDistance > 10000) {
+    if (bestRoute == null || bestStop == null) {
       gpsOutsideCount++;
       if (gpsOutsideCount >= 3) gpsLastAnnouncedKey = null;
-      if (mounted) setState(() => gpsStatus = '目前 100 公尺內沒有符合的站牌');
+      if (mounted) setState(() => gpsStatus = '目前選擇的路線沒有可定位的站牌');
       return;
     }
     gpsOutsideCount = 0;
@@ -313,12 +313,13 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
         bestStop['stopId']?.toString() ?? bestStop['name'].toString();
     final key = '${bestRoute['company']}/${bestRoute['id']}/$bestWay/$stopId';
     final distance = math.sqrt(bestDistance).round();
+    final rangeStatus = distance <= 100 ? '附近站牌' : '最近站牌';
     setState(() {
       gpsDisplayRoute = displayRoute;
       gpsDisplayWay = bestWay;
       gpsDisplayStops = stations.map((s) => s['name'].toString()).toList();
       gpsDisplayIndex = bestIndex;
-      gpsStatus = '${bestStop!['name']} · 約 $distance 公尺';
+      gpsStatus = '$rangeStatus：${bestStop!['name']} · 約 $distance 公尺';
     });
     if (key != gpsLastAnnouncedKey && !speaking) {
       gpsLastAnnouncedKey = key;
@@ -418,9 +419,9 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
       ]);
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
       await bridge.invokeMethod('keepScreen', true);
-      if (mounted) setState(() => gpsStatus = '定位啟動中，搜尋 100 公尺內站牌');
+      if (mounted) setState(() => gpsStatus = '定位啟動中，搜尋最近站牌');
     } on PlatformException catch (e) {
-      if (mounted) {
+      if (c.mounted) {
         setState(() {
           gpsMode = false;
           active = false;
@@ -963,7 +964,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  const Text('進入站牌 100 公尺範圍時更新站名；無音檔時只顯示、不播報。'),
+                  const Text('優先偵測 100 公尺內站牌；範圍內沒有時，自動搜尋最近站牌並播報。有音檔才播報。'),
                   const SizedBox(height: 12),
                   FilledButton.icon(
                     onPressed: () => startGps(c),
@@ -1773,7 +1774,27 @@ class StationDisplayState extends State<StationDisplay>
                     child: FutureBuilder<Uint8List?>(
                       future: asset('phone/maps/${map}_1.png'),
                       builder: (c, s) => s.data == null
-                          ? assetImage('phone/maps/${widget.route.mapId}_1.png')
+                          ? ColoredBox(
+                              color: Colors.black,
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 14 * scale,
+                                  ),
+                                  child: Text(
+                                    widget.route.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: const Color(0xffff3030),
+                                      fontSize: 84 * scale,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            )
                           : Image.memory(s.data!, fit: BoxFit.fill),
                     ),
                   ),
