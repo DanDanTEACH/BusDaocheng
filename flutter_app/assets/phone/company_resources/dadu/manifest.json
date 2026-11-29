@@ -1,0 +1,16 @@
+{
+  "formatVersion": 1,
+  "companyId": "dadu",
+  "companyName": "大都會",
+  "dataSource": "TDX Route/StopOfRoute and local bus stop audio",
+  "routeCount": 115,
+  "oneWayRouteVariantsExcluded": 61,
+  "stationAudioCount": 256,
+  "languages": [
+    "zh",
+    "tw",
+    "hk",
+    "en"
+  ],
+  "audioBrand": "立皓"
+}

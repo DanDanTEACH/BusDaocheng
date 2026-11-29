@@ -1,7 +1,7 @@
 name: bus_daocheng
 description: 公車報站與導乘 Flutter multiplatform application
 publish_to: none
-version: 0.0.8+56
+version: 0.0.9+57
 environment:
   sdk: ^3.14.0
 dependencies:
@@ -31,3 +31,11 @@ flutter:
     - assets/phone/catalog/
     - assets/phone/external/
     - assets/phone/maps/
+    - assets/phone/company_resources/danan/
+    - assets/phone/company_resources/danan/audio/
+    - assets/phone/company_resources/dayou/
+    - assets/phone/company_resources/dayou/audio/
+    - assets/phone/company_resources/dadu/
+    - assets/phone/company_resources/dadu/audio/
+    - assets/phone/company_resources/dongnan/
+    - assets/phone/company_resources/dongnan/audio/

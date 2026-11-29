@@ -197,6 +197,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
       );
       external = jsonDecode(data['external']);
       prefs = Map<String, dynamic>.from(data['preferences']);
+      companyPackageStatus = '已內建大南、大有、大都會、東南路線與音檔';
       dynamicAccent = data['accent'];
       choice = math.max(
         0,
@@ -214,7 +215,6 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
         background = await bridge.invokeMethod<Uint8List>('background');
       }
       setState(() => loading = false);
-      if (usesAndroid) unawaited(refreshCompanyPackage());
     } catch (e) {
       setState(() => error = '無法讀取資料：$e');
     }
@@ -336,15 +336,20 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
       (gpsAudioIndex[company] as Map?) ?? const {},
     );
     final stationLanguages = companyIndex[station];
-    String? localCompanyPath;
+    Uint8List? localCompanyAudio;
     if (stationLanguages is Map && stationLanguages['zh'] is String) {
-      localCompanyPath = await bridge.invokeMethod<String>(
+      final source = stationLanguages['zh'] as String;
+      final parts = source.split('/');
+      final bundled = parts.length == 3 && parts.first == 'stations'
+          ? 'audio/${parts[1]}_${parts[2]}'
+          : 'audio/$source';
+      localCompanyAudio = await bridge.invokeMethod<Uint8List>(
         'companyAssetForCompany',
-        {'company': company, 'path': 'audio/${stationLanguages['zh']}'},
+        {'company': company, 'path': bundled},
       );
     }
     String? bundledPath;
-    if (localCompanyPath == null) {
+    if (localCompanyAudio == null) {
       if (integer('audioBrand', 0) == 1) {
         final path = baoluAudioForStation(station);
         if (path != null) {
@@ -359,7 +364,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
         }
       }
     }
-    if (localCompanyPath == null && bundledPath == null) {
+    if (localCompanyAudio == null && bundledPath == null) {
       if (mounted) setState(() => gpsStatus = '$station · 沒有音檔，僅顯示站名');
       return;
     }
@@ -369,27 +374,20 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
       final voice = lihaoVoiceForRoute(foundRoute['id'].toString()) ?? 13;
       await playFile('phone/lihao_prompts/voice$voice-arriving.wav');
     }
-    if (localCompanyPath != null) {
-      await playCompanyPath(company, 'audio/${stationLanguages['zh']}');
+    if (localCompanyAudio != null && stationLanguages is Map) {
+      final source = stationLanguages['zh'] as String;
+      final parts = source.split('/');
+      final bundled = parts.length == 3 && parts.first == 'stations'
+          ? 'audio/${parts[1]}_${parts[2]}'
+          : 'audio/$source';
+      await playCompanyPath(company, bundled);
     } else if (bundledPath != null) {
       await playFile(bundledPath);
     }
   }
 
   Future<void> playCompanyPath(String company, String path) async {
-    if (speaking) return;
-    final generation = ++audioGeneration;
-    setState(() => speaking = true);
-    try {
-      await bridge.invokeMethod<bool>('playCompanyAudio', {
-        'company': company,
-        'path': path,
-      });
-    } finally {
-      if (mounted && generation == audioGeneration) {
-        setState(() => speaking = false);
-      }
-    }
+    await playFile('phone/company_resources/$company/$path');
   }
 
   Future<void> startGps(BuildContext c) async {
@@ -451,20 +449,8 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
   }
 
   Future<void> refreshCompanyPackage([BuildContext? c]) async {
-    final company = (prefs['companyPackage'] as String?) ?? 'danan';
-    try {
-      final message = await bridge.invokeMethod<String>(
-        'companyPackageStatus',
-        company,
-      );
-      if (mounted && message != null) {
-        setState(() => companyPackageStatus = message);
-      }
-    } on PlatformException catch (e) {
-      if (c != null && c.mounted) {
-        ScaffoldMessenger.of(c)
-            .showSnackBar(SnackBar(content: Text(e.message ?? '無法讀取資源包狀態')));
-      }
+    if (mounted) {
+      setState(() => companyPackageStatus = '已內建大南、大有、大都會、東南路線與音檔');
     }
   }
 
@@ -485,7 +471,6 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
             if (value == null) return;
             await save('companyPackage', value);
             if (d.mounted) Navigator.pop(d);
-            await refreshCompanyPackage(c);
             if (mounted) await load();
           },
           child: Column(
@@ -508,65 +493,6 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
         ],
       ),
     );
-  }
-
-  Future<void> createCompanyFolder(BuildContext c) async {
-    try {
-      final message = await bridge.invokeMethod<String>(
-        'ensureCompanyFolder',
-        (prefs['companyPackage'] as String?) ?? 'danan',
-      );
-      if (c.mounted && message != null) {
-        ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(message)));
-      }
-    } on PlatformException catch (e) {
-      if (c.mounted) {
-        ScaffoldMessenger.of(c)
-            .showSnackBar(SnackBar(content: Text(e.message ?? '無法建立下載資料夾')));
-      }
-    }
-  }
-
-  Future<void> importCompanyPackage(BuildContext c) async {
-    try {
-      final message = await bridge.invokeMethod<String>(
-        'importCompanyPackage',
-        'all',
-      );
-      if (message != null && c.mounted) {
-        ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(message)));
-        await load();
-        await refreshCompanyPackage(c);
-      }
-    } on PlatformException catch (e) {
-      if (c.mounted) {
-        ScaffoldMessenger.of(c)
-            .showSnackBar(SnackBar(content: Text(e.message ?? '資源包匯入失敗')));
-      }
-    }
-  }
-
-  Future<void> downloadAllCompanyPackage(BuildContext c) async {
-    try {
-      ScaffoldMessenger.of(
-        c,
-      ).showSnackBar(const SnackBar(content: Text('正在下載並安裝四家業者整合資源包…')));
-      final message = await bridge.invokeMethod<String>(
-        'downloadCompany',
-        'all',
-      );
-      if (message != null && c.mounted) {
-        ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(message)));
-        await load();
-        await refreshCompanyPackage(c);
-      }
-    } on PlatformException catch (e) {
-      if (c.mounted) {
-        ScaffoldMessenger.of(c).showSnackBar(
-          SnackBar(content: Text(e.message ?? '下載整合資源包失敗')),
-        );
-      }
-    }
   }
 
   Future<void> publish() async {
@@ -629,7 +555,9 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
         final path = packaged[language];
         if (path is String && path.isNotEmpty) {
           played = true;
-          await playFile('phone/audio/$path');
+          await playFile(
+            'phone/company_resources/${(prefs['companyPackage'] as String?) ?? 'danan'}/audio/$path',
+          );
         }
       }
       if (!played && mounted) {
@@ -716,7 +644,8 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     // 開啟路線時播放所選音檔品牌的提示語。
     final packagedWelcome = route.json['welcomeAudio'] as String?;
     if (packagedWelcome != null && packagedWelcome.isNotEmpty) {
-      await playFile('phone/audio/$packagedWelcome');
+      final company = (prefs['companyPackage'] as String?) ?? 'danan';
+      await playFile('phone/company_resources/$company/audio/$packagedWelcome');
     } else if (integer('audioBrand', 0) == 1) {
       await playFile('phone/baolu/travel-safe.mp3');
     } else {
@@ -1517,23 +1446,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
               '大南',
           () => chooseCompany(c),
         ),
-        setting('資源包狀態', companyPackageStatus, () => refreshCompanyPackage(c)),
-        if (usesAndroid)
-          setting(
-            '下載並安裝整合資源包',
-            '一次取得大南、大有、大都會、東南全部路線與音檔',
-            () => downloadAllCompanyPackage(c),
-          ),
-        setting(
-          '建立 Download 資料夾',
-          '選擇 Download，APP 會建立 BusDaocheng 資料夾',
-          () => createCompanyFolder(c),
-        ),
-        setting(
-          '匯入整合資源 ZIP',
-          '手動匯入已下載到 Download/BusDaocheng 的四家業者資源包',
-          () => importCompanyPackage(c),
-        ),
+        setting('內建資源', '已包含四家業者路線與站名音檔，安裝後即可使用', () {}),
         setting(
           '站名音檔廠牌',
           '立皓',

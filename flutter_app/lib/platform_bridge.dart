@@ -32,19 +32,16 @@ class BusPlatform {
 
   Future<T?> invokeMethod<T>(String method, [dynamic args]) async {
     if (usesAndroid) {
-      if (method == 'downloadCompany') {
-        return nativeBridge.invokeMethod<T>('downloadCompanyPackage', args);
-      }
-      if (method == 'playCompanyAudio') {
-        final local = await nativeBridge.invokeMethod<String>(
-          'companyAssetForCompany',
-          args,
-        );
-        if (local == null) return null;
-        return nativeBridge.invokeMethod<T>('playLocalFile', local);
-      }
-      if (method == 'ensureCompanyFolder' || method == 'companyPackageStatus') {
-        return nativeBridge.invokeMethod<T>(method, args);
+      if (method == 'companyAssetForCompany') {
+        final path = args['path'] as String;
+        try {
+          return (await rootBundle.load(
+                'assets/phone/company_resources/${args['company']}/$path',
+              )).buffer.asUint8List()
+              as T?;
+        } catch (_) {
+          return null;
+        }
       }
       if (method == 'play') {
         final local = await nativeBridge.invokeMethod<String>(
@@ -59,6 +56,14 @@ class BusPlatform {
     }
     dynamic value;
     switch (method) {
+      case 'companyAssetForCompany':
+        try {
+          value = (await rootBundle.load(
+            'assets/phone/company_resources/${args['company']}/${args['path']}',
+          )).buffer.asUint8List();
+        } catch (_) {
+          value = null;
+        }
       case 'asset':
         try {
           value = (await rootBundle.load('assets/$args')).buffer.asUint8List();
@@ -75,6 +80,13 @@ class BusPlatform {
         for (final name in ['routes', 'catalog', 'audio', 'external']) {
           value[name] = await rootBundle.loadString('assets/phone/$name.json');
         }
+        final company = p.getString('companyPackage') ?? 'danan';
+        value['routes'] = await rootBundle.loadString(
+          'assets/phone/company_resources/$company/routes.json',
+        );
+        value['audio'] = await rootBundle.loadString(
+          'assets/phone/company_resources/$company/audio.json',
+        );
       case 'snapshot':
         final p = await preferences;
         value = {'accent': 0xffd0bcff, 'index': p.getInt('lastIndex') ?? 0};
@@ -87,7 +99,12 @@ class BusPlatform {
       case 'accent':
         value = 0xffd0bcff;
       case 'play':
-        value = await play(args as String);
+        try {
+          final data = await rootBundle.load('assets/$args');
+          value = await playBytes(data.buffer.asUint8List(), args as String);
+        } catch (_) {
+          value = await play(args as String);
+        }
       case 'stop':
         await stop();
       case 'background':
@@ -139,6 +156,35 @@ class BusPlatform {
     });
     try {
       await player.play(AssetSource(path));
+      return await done.future.timeout(
+        const Duration(minutes: 10),
+        onTimeout: () => false,
+      );
+    } catch (_) {
+      return false;
+    } finally {
+      await subscription.cancel();
+      if (identical(_completion, done)) _completion = null;
+    }
+  }
+
+  Future<bool> playBytes(Uint8List bytes, String path) async {
+    await stop();
+    final player = _player ??= AudioPlayer();
+    final done = Completer<bool>();
+    _completion = done;
+    final subscription = player.onPlayerComplete.listen((_) {
+      if (!done.isCompleted) done.complete(true);
+    });
+    try {
+      await player.play(
+        BytesSource(
+          bytes,
+          mimeType: path.toLowerCase().endsWith('.wav')
+              ? 'audio/wav'
+              : 'audio/mpeg',
+        ),
+      );
       return await done.future.timeout(
         const Duration(minutes: 10),
         onTimeout: () => false,
