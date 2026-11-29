@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
 
 import 'platform_bridge.dart';
 import 'bell_model.dart';
@@ -149,6 +150,10 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
       automatic = false,
       baoluArrivalPhase = false;
   bool gpsMode = false;
+  bool gpsDetectMode = false;
+  StreamSubscription<Position>? gpsPositionSubscription;
+  String? gpsDetectLastStopKey;
+  String gpsDetectStatus = '';
   String gpsStatus = '尚未開始定位';
   String? gpsLastAnnouncedKey;
   String query = '', status = '', error = '';
@@ -226,6 +231,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       stop();
+      if (gpsDetectMode) unawaited(stopPlaybackGpsDetection());
     } else {
       refreshNative();
     }
@@ -244,6 +250,10 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
   }
 
   void onGpsLocation(Map<String, dynamic> point) {
+    if (gpsDetectMode && !gpsMode) {
+      onPlaybackGpsLocation(point);
+      return;
+    }
     if (!gpsMode) return;
     final latitude = (point['latitude'] as num?)?.toDouble();
     final longitude = (point['longitude'] as num?)?.toDouble();
@@ -324,6 +334,149 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     if (key != gpsLastAnnouncedKey && !speaking) {
       gpsLastAnnouncedKey = key;
       unawaited(announceGpsStop(bestRoute, bestStop));
+    }
+  }
+
+  void onPlaybackGpsLocation(Map<String, dynamic> point) {
+    if (!gpsDetectMode || !active || !playing) return;
+    final latitude = (point['latitude'] as num?)?.toDouble();
+    final longitude = (point['longitude'] as num?)?.toDouble();
+    if (latitude == null || longitude == null) return;
+    final officialStops = route.direction(way)['officialStops'];
+    if (officialStops is! List || officialStops.isEmpty) {
+      if (mounted) setState(() => gpsDetectStatus = '此路線沒有站牌 GPS 資料');
+      return;
+    }
+    final cosLatitude = math.cos(latitude * math.pi / 180);
+    var closestIndex = -1;
+    var closestDistance = double.infinity;
+    final startIndex = index.clamp(0, officialStops.length - 1);
+    for (var i = startIndex; i < officialStops.length; i++) {
+      final stop = Map<String, dynamic>.from(officialStops[i] as Map);
+      final lat = (stop['lat'] as num?)?.toDouble();
+      final lon = (stop['lon'] as num?)?.toDouble();
+      if (lat == null || lon == null) continue;
+      final north = (lat - latitude) * 111320;
+      final east = (lon - longitude) * 111320 * cosLatitude;
+      final distance = math.sqrt(north * north + east * east);
+      if (distance < closestDistance) {
+        closestDistance = distance;
+        closestIndex = i;
+      }
+    }
+    if (closestIndex < 0 || closestDistance > 100) {
+      if (gpsDetectStatus.isNotEmpty && mounted) {
+        setState(() => gpsDetectStatus = 'GPS 偵測中 · 等待 100 公尺內站牌');
+      }
+      return;
+    }
+    final stop = Map<String, dynamic>.from(officialStops[closestIndex] as Map);
+    final stopName = stop['name']?.toString() ?? stops[closestIndex];
+    final key = '${route.id}/$way/${stop['stopId'] ?? stopName}';
+    if (mounted) {
+      setState(() => gpsDetectStatus = '$stopName · 約 ${closestDistance.round()} 公尺');
+    }
+    if (key == gpsDetectLastStopKey || speaking) return;
+    gpsDetectLastStopKey = key;
+    setState(() {
+      index = closestIndex.clamp(0, stops.length - 1);
+      status = '';
+      baoluArrivalPhase = false;
+    });
+    unawaited(publish());
+    if (_hasAudioForStation(stops[index])) {
+      unawaited(announce());
+    } else if (mounted) {
+      setState(() => status = '此站尚缺錄音，僅更新站名');
+    }
+  }
+
+  bool _hasAudioForStation(String station) {
+    final packaged = recordings[station];
+    if (packaged is Map &&
+        packaged.values.any((value) => value is String && value.isNotEmpty)) {
+      return true;
+    }
+    if (packaged is String && packaged.isNotEmpty) return true;
+    final baoluPath = baoluAudioForStation(station);
+    return baoluPath != null && baoluPath.isNotEmpty;
+  }
+
+  Future<void> togglePlaybackGpsDetection(BuildContext context) async {
+    if (gpsDetectMode) {
+      await stopPlaybackGpsDetection();
+      return;
+    }
+    gpsDetectLastStopKey = null;
+    if (mounted) {
+      setState(() {
+        advance?.cancel();
+        automatic = false;
+        baoluArrivalPhase = false;
+        gpsDetectMode = true;
+        gpsDetectStatus = 'GPS 偵測啟動中';
+      });
+    }
+    try {
+      if (usesAndroid) {
+        await bridge.invokeMethod<bool>('startGpsTracking');
+      } else {
+        if (!await Geolocator.isLocationServiceEnabled()) {
+          throw PlatformException(code: 'location', message: '請先開啟裝置定位服務');
+        }
+        var permission = await Geolocator.checkPermission();
+        if (permission == LocationPermission.denied) {
+          permission = await Geolocator.requestPermission();
+        }
+        if (permission == LocationPermission.denied ||
+            permission == LocationPermission.deniedForever) {
+          throw PlatformException(code: 'permission', message: '請允許網頁使用定位');
+        }
+        gpsPositionSubscription = Geolocator.getPositionStream(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            distanceFilter: 5,
+          ),
+        ).listen(
+          (position) => onGpsLocation({
+            'latitude': position.latitude,
+            'longitude': position.longitude,
+          }),
+          onError: (Object error) {
+            if (mounted) setState(() => gpsDetectStatus = 'GPS 定位失敗：$error');
+          },
+        );
+      }
+      if (mounted) setState(() => gpsDetectStatus = 'GPS 偵測中 · 等待 100 公尺內站牌');
+    } on PlatformException catch (error) {
+      await stopPlaybackGpsDetection();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.message ?? '無法啟動 GPS 偵測')),
+        );
+      }
+    } catch (error) {
+      await stopPlaybackGpsDetection();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('無法啟動 GPS 偵測：$error')),
+        );
+      }
+    }
+  }
+
+  Future<void> stopPlaybackGpsDetection() async {
+    await gpsPositionSubscription?.cancel();
+    gpsPositionSubscription = null;
+    if (usesAndroid) {
+      await bridge.invokeMethod('stopGpsTracking');
+    }
+    gpsDetectLastStopKey = null;
+    if (mounted) {
+      setState(() {
+        gpsDetectMode = false;
+        gpsDetectStatus = '';
+      });
     }
   }
 
@@ -668,6 +821,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
 
   Future<void> leavePlayback() async {
     await stop();
+    await stopPlaybackGpsDetection();
     setState(() => playing = false);
     await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -1599,7 +1753,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
                     bottom: 0,
                     right: 8,
                     child: SizedBox(
-                      width: math.min(370, size.maxWidth - 16),
+                      width: math.min(470, size.maxWidth - 16),
                       height: 42,
                       child: Row(
                         children: [
@@ -1633,6 +1787,12 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
                                                   numberDialog(c, begin: true),
                                       ),
                                       (
+                                        gpsDetectMode ? '停止GPS' : 'GPS偵測',
+                                        speaking && !gpsDetectMode
+                                            ? null
+                                            : () => togglePlaybackGpsDetection(c),
+                                      ),
+                                      (
                                         '選擇路線',
                                         () async {
                                           await leavePlayback();
@@ -1662,6 +1822,30 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
+                  if (!gpsMode && gpsDetectMode)
+                    Positioned(
+                      top: 10,
+                      left: 14,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: .72),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 7,
+                          ),
+                          child: Text(
+                            'GPS 偵測 · $gpsDetectStatus',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -1676,6 +1860,10 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     advance?.cancel();
     if (gpsMode) unawaited(bridge.invokeMethod('stopGpsTracking'));
+    unawaited(gpsPositionSubscription?.cancel());
+    if (gpsDetectMode && usesAndroid) {
+      unawaited(bridge.invokeMethod('stopGpsTracking'));
+    }
     gpsRouteController.dispose();
     super.dispose();
   }

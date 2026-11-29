@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    tags: ['0.04']
+    tags: ['0.2']
 permissions:
   actions: read
   contents: write
@@ -59,7 +59,7 @@ jobs:
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: Bus-Announcement-Guide-0.04-android
+          name: Bus-Announcement-Guide-${{ github.ref_name }}-android
           path: flutter_app/build/app/outputs/flutter-apk/app-release.apk
 
   release:
@@ -67,12 +67,13 @@ jobs:
     needs: [web, android]
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Bus-Announcement-Guide-0.04-android
+          name: Bus-Announcement-Guide-${{ github.ref_name }}-android
           path: release
       - name: Install Flutter
         run: |
@@ -84,9 +85,9 @@ jobs:
           flutter pub get
           flutter build web --release --base-href /BusDaocheng/app/
           cd build/web
-          zip -r ../../BusDaocheng-0.04-web.zip .
+          zip -r "../../BusDaocheng-${GITHUB_REF_NAME}-web.zip" .
       - name: Rename APK
-        run: mv release/app-release.apk release/Bus-Announcement-Guide-0.04.apk
+        run: mv release/app-release.apk "release/Bus-Announcement-Guide-${GITHUB_REF_NAME}.apk"
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -94,6 +95,6 @@ jobs:
           name: 公車報站&導乘 ${{ github.ref_name }}
           generate_release_notes: true
           files: |
-            release/Bus-Announcement-Guide-0.04.apk
-            flutter_app/BusDaocheng-0.04-web.zip
+            release/Bus-Announcement-Guide-${{ github.ref_name }}.apk
+            flutter_app/BusDaocheng-${{ github.ref_name }}-web.zip
 
