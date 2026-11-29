@@ -529,10 +529,9 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
 
   Future<void> importCompanyPackage(BuildContext c) async {
     try {
-      final company = (prefs['companyPackage'] as String?) ?? 'danan';
       final message = await bridge.invokeMethod<String>(
         'importCompanyPackage',
-        company,
+        'all',
       );
       if (message != null && c.mounted) {
         ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(message)));
@@ -547,20 +546,14 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> downloadCompanyPackage(BuildContext c, String company) async {
-    const labels = {
-      'danan': '大南',
-      'dayou': '大有',
-      'dadu': '大都會',
-      'dongnan': '東南',
-    };
+  Future<void> downloadAllCompanyPackage(BuildContext c) async {
     try {
       ScaffoldMessenger.of(
         c,
-      ).showSnackBar(SnackBar(content: Text('正在下載並安裝${labels[company]}資源…')));
+      ).showSnackBar(const SnackBar(content: Text('正在下載並安裝四家業者整合資源包…')));
       final message = await bridge.invokeMethod<String>(
         'downloadCompany',
-        company,
+        'all',
       );
       if (message != null && c.mounted) {
         ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(message)));
@@ -570,7 +563,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     } on PlatformException catch (e) {
       if (c.mounted) {
         ScaffoldMessenger.of(c).showSnackBar(
-          SnackBar(content: Text(e.message ?? '下載${labels[company]}資源包失敗')),
+          SnackBar(content: Text(e.message ?? '下載整合資源包失敗')),
         );
       }
     }
@@ -1526,20 +1519,19 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
         ),
         setting('資源包狀態', companyPackageStatus, () => refreshCompanyPackage(c)),
         if (usesAndroid)
-          for (final company in const ['danan', 'dayou', 'dadu', 'dongnan'])
-            setting(
-              '下載並安裝${const {'danan': '大南', 'dayou': '大有', 'dadu': '大都會', 'dongnan': '東南'}[company]}資源',
-              '從 GitHub 下載並自動匯入',
-              () => downloadCompanyPackage(c, company),
-            ),
+          setting(
+            '下載並安裝整合資源包',
+            '一次取得大南、大有、大都會、東南全部路線與音檔',
+            () => downloadAllCompanyPackage(c),
+          ),
         setting(
           '建立 Download 資料夾',
           '選擇 Download，APP 會建立 BusDaocheng 資料夾',
           () => createCompanyFolder(c),
         ),
         setting(
-          '匯入公司資源 ZIP',
-          '手動匯入已下載到 Download/BusDaocheng 的 ZIP',
+          '匯入整合資源 ZIP',
+          '手動匯入已下載到 Download/BusDaocheng 的四家業者資源包',
           () => importCompanyPackage(c),
         ),
         setting(
