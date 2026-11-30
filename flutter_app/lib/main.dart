@@ -85,6 +85,113 @@ Future<Uint8List?> asset(String name) => assetCache.putIfAbsent(
   name,
   () => bridge.invokeMethod<Uint8List>('asset', name),
 );
+
+const routeNumberBadgeIds = [
+  '11350',
+  '11352',
+  '11550',
+  '11552',
+  '12270',
+  '12270B',
+  '12270C',
+  '1290',
+  '14200',
+  '14200B',
+  '21060',
+  '21060A',
+  '21070',
+  '21070A',
+  '21070B',
+  '21070C',
+  '21080',
+  '21082',
+  '21090',
+  '21092',
+  '21140',
+  '21210',
+  '21210A',
+  '21220',
+  '21230',
+  '21250',
+  '21250A',
+  '21260',
+  '21280',
+  '21360',
+  '21360A',
+  '2162',
+  '2180',
+  '2182',
+  '2183',
+  '22016A',
+  '22016B',
+  '22020A',
+  '22020B',
+  '22032A',
+  '22032B',
+  '22110C',
+  '22110D',
+  '2230A',
+  '2230C',
+  '2300',
+  '23020',
+  '23060',
+  '23060B',
+  '23150',
+  '254',
+  '2652A',
+  '2659',
+  '2659A',
+  '2660',
+  '2660A',
+  '2660B',
+  '2882',
+  '3020A',
+  '3020B',
+  '3022',
+  '3022A',
+  '5290',
+  '5500',
+  '5510',
+  '5510A',
+  '5510D',
+  '5510E',
+  '6020B',
+  '6020D',
+  '7310',
+  '8390',
+];
+
+List<String> routeBadgeAssetCandidates({
+  required String routeLabel,
+  required String mapId,
+  required String routeId,
+}) {
+  final ids = <String>{};
+  if (mapId.isNotEmpty) ids.add(mapId);
+  if (routeId.isNotEmpty) ids.add(routeId);
+  if (routeLabel.isNotEmpty) ids.add(routeLabel);
+
+  final digits = routeLabel.trim();
+  if (RegExp(r'^\d{3,}$').hasMatch(digits)) {
+    final matches =
+        routeNumberBadgeIds.where((id) => id.startsWith(digits)).toList()
+          ..sort((a, b) {
+            final length = a.length.compareTo(b.length);
+            return length != 0 ? length : a.compareTo(b);
+          });
+    ids.addAll(matches);
+  }
+  return ids.map((id) => 'phone/maps/${id}_1.png').toList();
+}
+
+Future<Uint8List?> firstAvailableAsset(Iterable<String> paths) async {
+  for (final path in paths) {
+    final bytes = await asset(path);
+    if (bytes != null) return bytes;
+  }
+  return null;
+}
+
 Widget assetImage(String path, {BoxFit fit = BoxFit.contain}) =>
     FutureBuilder<Uint8List?>(
       future: asset(path),
@@ -2018,6 +2125,11 @@ class StationDisplayState extends State<StationDisplay>
         if (widget.way == 1 && map.endsWith('0A')) {
           map = '${map.substring(0, map.length - 1)}B';
         }
+        final badgeCandidates = routeBadgeAssetCandidates(
+          routeLabel: routeLabel,
+          mapId: map,
+          routeId: widget.routeLabelOverride == null ? widget.route.id : '',
+        );
         return Center(
           child: SizedBox(
             width: w,
@@ -2040,7 +2152,7 @@ class StationDisplayState extends State<StationDisplay>
                     width: 700 * scale,
                     height: 190 * scale,
                     child: FutureBuilder<Uint8List?>(
-                      future: asset('phone/maps/${map}_1.png'),
+                      future: firstAvailableAsset(badgeCandidates),
                       builder: (c, s) => s.data == null
                           ? ColoredBox(
                               color: Colors.black,
