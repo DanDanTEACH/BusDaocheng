@@ -565,8 +565,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     if (useBaoluPrompt) {
       await playFile('phone/baolu/approaching.mp3');
     } else if (useLihaoPrompt) {
-      final voice = lihaoVoiceForRoute(foundRoute['id'].toString()) ?? 13;
-      await playFile('phone/lihao_prompts/voice$voice-arriving.wav');
+      await playFile('phone/lihao_prompts/approaching.wav');
     }
     if (localCompanyAudio != null && stationLanguages is Map) {
       final source = stationLanguages['zh'] as String;
@@ -778,9 +777,11 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
         } else {
           final voice = lihaoVoiceForRoute(route.id);
           await playFile(
-            voice == null
-                ? 'phone/lihao_prompts/voice13-${baoluArrivalPhase ? 'arriving' : 'next'}.wav'
-                : 'phone/lihao_prompts/voice$voice-${baoluArrivalPhase ? 'arriving' : 'next'}.wav',
+            baoluArrivalPhase
+                ? 'phone/lihao_prompts/approaching.wav'
+                : voice == null
+                ? 'phone/lihao_prompts/voice13-next.wav'
+                : 'phone/lihao_prompts/voice$voice-next.wav',
           );
         }
       }
