@@ -1,16 +1,1 @@
-{
-  "formatVersion": 1,
-  "companyId": "dongnan",
-  "companyName": "東南",
-  "dataSource": "TDX Route/StopOfRoute and local bus stop audio",
-  "routeCount": 62,
-  "oneWayRouteVariantsExcluded": 11,
-  "stationAudioCount": 91,
-  "languages": [
-    "zh",
-    "tw",
-    "hk",
-    "en"
-  ],
-  "audioBrand": "立皓"
-}
+{"formatVersion":1,"companyId":"dongnan","companyName":"東南","dataSource":"TDX Route/StopOfRoute and local bus stop audio","routeCount":32,"oneWayRouteVariantsExcluded":11,"stationAudioCount":91,"languages":["zh","tw","hk","en"],"audioBrand":"立皓"}

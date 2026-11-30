@@ -1,16 +1,1 @@
-{
-  "formatVersion": 1,
-  "companyId": "danan",
-  "companyName": "大南",
-  "dataSource": "TDX Route/StopOfRoute and local bus stop audio",
-  "routeCount": 85,
-  "oneWayRouteVariantsExcluded": 27,
-  "stationAudioCount": 126,
-  "languages": [
-    "zh",
-    "tw",
-    "hk",
-    "en"
-  ],
-  "audioBrand": "立皓"
-}
+{"formatVersion":1,"companyId":"danan","companyName":"大南","dataSource":"TDX Route/StopOfRoute and local bus stop audio","routeCount":79,"oneWayRouteVariantsExcluded":27,"stationAudioCount":126,"languages":["zh","tw","hk","en"],"audioBrand":"立皓"}

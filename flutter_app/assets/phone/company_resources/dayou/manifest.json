@@ -1,16 +1,1 @@
-{
-  "formatVersion": 1,
-  "companyId": "dayou",
-  "companyName": "大有",
-  "dataSource": "TDX Route/StopOfRoute and local bus stop audio",
-  "routeCount": 20,
-  "oneWayRouteVariantsExcluded": 7,
-  "stationAudioCount": 47,
-  "languages": [
-    "zh",
-    "tw",
-    "hk",
-    "en"
-  ],
-  "audioBrand": "立皓"
-}
+{"formatVersion":1,"companyId":"dayou","companyName":"大有","dataSource":"TDX Route/StopOfRoute and local bus stop audio","routeCount":14,"oneWayRouteVariantsExcluded":7,"stationAudioCount":47,"languages":["zh","tw","hk","en"],"audioBrand":"立皓"}
