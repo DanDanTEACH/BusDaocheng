@@ -114,19 +114,35 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
       external = {},
       prefs = {};
   String? baoluAudioForStation(String station) {
-    final exact = baoluRecordings[station];
+    final exact = stationAudioEntry(baoluRecordings, station);
     if (exact is String) return exact;
-    String normalize(String value) =>
-        value.replaceAll(RegExp(r'[\s　（）()\-—–·．。，、,./]'), '').toLowerCase();
-    final target = normalize(station);
+    final target = normalizeStationName(station);
     if (target.isEmpty) return null;
+    final matches = <String>[];
     for (final entry in baoluRecordings.entries) {
-      final key = normalize(entry.key);
-      if (key == target || key.contains(target) || target.contains(key)) {
-        return entry.value as String?;
+      final key = normalizeStationName(entry.key.toString());
+      if (key.isNotEmpty && (key.contains(target) || target.contains(key))) {
+        matches.add(entry.key.toString());
       }
     }
-    return null;
+    return matches.length == 1
+        ? baoluRecordings[matches.single] as String?
+        : null;
+  }
+
+  String normalizeStationName(String value) => value
+      .replaceAll('台', '臺')
+      .replaceAll(RegExp(r'[\s　（）()\[\]【】\-—–·．。，、,./／]'), '')
+      .toLowerCase();
+
+  dynamic stationAudioEntry(Map<String, dynamic> source, String station) {
+    if (source.containsKey(station)) return source[station];
+    final target = normalizeStationName(station);
+    if (target.isEmpty) return null;
+    final matches = source.entries
+        .where((entry) => normalizeStationName(entry.key) == target)
+        .toList();
+    return matches.length == 1 ? matches.single.value : null;
   }
 
   int tab = 0,
@@ -148,6 +164,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
       active = false,
       playing = false,
       speaking = false,
+      announcementInProgress = false,
       automatic = false,
       baoluArrivalPhase = false;
   bool gpsMode = false;
@@ -402,13 +419,13 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
   }
 
   bool _hasAudioForStation(String station) {
-    final packaged = recordings[station];
+    final packaged = stationAudioEntry(recordings, station);
     if (packaged is Map &&
         packaged.values.any((value) => value is String && value.isNotEmpty)) {
       return true;
     }
     if (packaged is String && packaged.isNotEmpty) return true;
-    final lihaoPath = lihaoRecordings[station];
+    final lihaoPath = stationAudioEntry(lihaoRecordings, station);
     if (lihaoPath is String && lihaoPath.isNotEmpty) return true;
     final baoluPath = baoluAudioForStation(station);
     return baoluPath != null && baoluPath.isNotEmpty;
@@ -504,7 +521,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     final companyIndex = Map<String, dynamic>.from(
       (gpsAudioIndex[company] as Map?) ?? const {},
     );
-    final stationLanguages = companyIndex[station];
+    final stationLanguages = stationAudioEntry(companyIndex, station);
     Uint8List? localCompanyAudio;
     if (stationLanguages is Map && stationLanguages['zh'] is String) {
       final source = stationLanguages['zh'] as String;
@@ -520,7 +537,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     String? bundledPath;
     if (localCompanyAudio == null) {
       final baoluPath = baoluAudioForStation(station);
-      final lihaoPath = lihaoRecordings[station] as String?;
+      final lihaoPath = stationAudioEntry(lihaoRecordings, station) as String?;
       final primaryPath = integer('audioBrand', 0) == 1
           ? (baoluPath == null ? null : 'phone/baolu_stations/$baoluPath')
           : (lihaoPath == null ? null : 'phone/audio/$lihaoPath');
@@ -701,103 +718,110 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> announce() async {
-    final baolu = integer('audioBrand', 0) == 1;
-    final station = stops[index];
-    final packaged = recordings[station];
-    final audioPaths = <String>[];
-    if (packaged is Map) {
-      final order = baolu
-          ? const ['zh', 'en', 'tw', 'hk']
-          : const ['zh', 'tw', 'hk', 'en'];
-      for (final language in order) {
-        final path = packaged[language];
-        if (path is String && path.isNotEmpty) {
-          final bundled =
-              'phone/company_resources/${(prefs['companyPackage'] as String?) ?? 'danan'}/audio/$path';
-          if (await asset(bundled) != null) audioPaths.add(bundled);
+  Future<bool> announce() async {
+    if (announcementInProgress) return false;
+    announcementInProgress = true;
+    try {
+      final baolu = integer('audioBrand', 0) == 1;
+      final station = stops[index];
+      final packaged = stationAudioEntry(recordings, station);
+      final audioPaths = <String>[];
+      if (packaged is Map) {
+        // Both recording brands use the order requested for every station.
+        final order = const ['zh', 'tw', 'hk', 'en'];
+        for (final language in order) {
+          final path = packaged[language];
+          if (path is String && path.isNotEmpty) {
+            final bundled =
+                'phone/company_resources/${(prefs['companyPackage'] as String?) ?? 'danan'}/audio/$path';
+            if (await asset(bundled) != null) audioPaths.add(bundled);
+          }
         }
       }
-    }
-    if (audioPaths.isEmpty) {
-      final lihao =
-          lihaoRecordings[station] as String? ??
-          (packaged is String ? packaged : null);
-      final baoluPath = baoluAudioForStation(station);
-      final primary = baolu ? baoluPath : lihao;
-      final fallback = baolu ? lihao : baoluPath;
-      final primaryAsset = primary == null
-          ? null
-          : baolu
-          ? 'phone/baolu_stations/$primary'
-          : 'phone/audio/$primary';
-      final fallbackAsset = fallback == null
-          ? null
-          : baolu
-          ? 'phone/audio/$fallback'
-          : 'phone/baolu_stations/$fallback';
-      if (primaryAsset != null && await asset(primaryAsset) != null) {
-        audioPaths.add(primaryAsset);
-      } else if (fallbackAsset != null && await asset(fallbackAsset) != null) {
-        audioPaths.add(fallbackAsset);
-        if (mounted) {
-          setState(() => status = baolu ? '寶錄缺檔，改播立皓音檔' : '立皓缺檔，改播寶錄音檔');
+      if (audioPaths.isEmpty) {
+        final lihao =
+            stationAudioEntry(lihaoRecordings, station) as String? ??
+            (packaged is String ? packaged : null);
+        final baoluPath = baoluAudioForStation(station);
+        final primary = baolu ? baoluPath : lihao;
+        final fallback = baolu ? lihao : baoluPath;
+        final primaryAsset = primary == null
+            ? null
+            : baolu
+            ? 'phone/baolu_stations/$primary'
+            : 'phone/audio/$primary';
+        final fallbackAsset = fallback == null
+            ? null
+            : baolu
+            ? 'phone/audio/$fallback'
+            : 'phone/baolu_stations/$fallback';
+        if (primaryAsset != null && await asset(primaryAsset) != null) {
+          audioPaths.add(primaryAsset);
+        } else if (fallbackAsset != null &&
+            await asset(fallbackAsset) != null) {
+          audioPaths.add(fallbackAsset);
+          if (mounted) {
+            setState(() => status = baolu ? '寶錄缺檔，改播立皓音檔' : '立皓缺檔，改播寶錄音檔');
+          }
         }
       }
-    }
-    if (audioPaths.isEmpty) {
-      if (mounted) setState(() => status = '此站尚缺錄音，僅顯示站名');
-    } else if (baolu && !baoluArrivalPhase) {
-      // 寶錄第一階段：910=下一站。
-      await playFile('phone/baolu/next.mp3');
-    } else if (!baolu) {
-      final voice = lihaoVoiceForRoute(route.id);
-      await playFile(
-        voice == null
-            ? 'phone/lihao_prompts/voice13-${baoluArrivalPhase ? 'arriving' : 'next'}.wav'
-            : 'phone/lihao_prompts/voice$voice-${baoluArrivalPhase ? 'arriving' : 'next'}.wav',
-      );
-    }
-    for (final path in audioPaths) {
-      await playFile(path);
-    }
-    if (baolu && baoluArrivalPhase && audioPaths.isNotEmpty) {
-      // 寶錄第二階段：同站再次播報後播放 911=到了。
-      await playFile('phone/baolu/arrived.mp3');
-    }
-    if (!mounted) return;
-    if (automatic) {
-      if (!baoluArrivalPhase) {
-        setState(() => baoluArrivalPhase = true);
-        advance?.cancel();
-        advance = Timer(
-          Duration(seconds: integer('autoDelaySeconds', 1)),
-          announce,
-        );
-      } else if (index >= stops.length - 1) {
-        setState(() => automatic = false);
-        baoluArrivalPhase = false;
+      if (audioPaths.isEmpty) {
+        if (mounted) setState(() => status = '此站尚缺錄音，僅顯示站名');
+      } else if (audioPaths.isNotEmpty) {
+        // 每站固定播兩段：下一站 + 四語；即將抵達 + 四語。
         if (baolu) {
-          // 寶錄最後一站完成後，延遲 10 秒播放結束提示音。
-          advance?.cancel();
-          advance = Timer(
-            const Duration(seconds: 10),
-            () => playFile('phone/baolu/end-route.mp3'),
+          await playFile(
+            baoluArrivalPhase
+                ? 'phone/baolu/approaching.mp3'
+                : 'phone/baolu/next.mp3',
+          );
+        } else {
+          final voice = lihaoVoiceForRoute(route.id);
+          await playFile(
+            voice == null
+                ? 'phone/lihao_prompts/voice13-${baoluArrivalPhase ? 'arriving' : 'next'}.wav'
+                : 'phone/lihao_prompts/voice$voice-${baoluArrivalPhase ? 'arriving' : 'next'}.wav',
           );
         }
-      } else {
-        baoluArrivalPhase = false;
-        advance?.cancel();
-        advance = Timer(
-          Duration(seconds: integer('autoDelaySeconds', 1)),
-          () => move(1),
-        );
       }
+      for (final path in audioPaths) {
+        await playFile(path);
+      }
+      if (mounted && automatic) {
+        if (!baoluArrivalPhase) {
+          setState(() => baoluArrivalPhase = true);
+          advance?.cancel();
+          advance = Timer(
+            Duration(seconds: integer('autoDelaySeconds', 1)),
+            () => announce(),
+          );
+        } else if (index >= stops.length - 1) {
+          setState(() => automatic = false);
+          baoluArrivalPhase = false;
+          if (baolu) {
+            advance?.cancel();
+            advance = Timer(
+              const Duration(seconds: 10),
+              () => playFile('phone/baolu/end-route.mp3'),
+            );
+          }
+        } else {
+          baoluArrivalPhase = false;
+          advance?.cancel();
+          advance = Timer(
+            Duration(seconds: integer('autoDelaySeconds', 1)),
+            () => move(1),
+          );
+        }
+      }
+      return audioPaths.isNotEmpty;
+    } finally {
+      announcementInProgress = false;
     }
   }
 
   Future<void> move(int delta) async {
-    if (speaking) return;
+    if (speaking || announcementInProgress) return;
     setState(() {
       index = (index + delta).clamp(0, stops.length - 1);
       bellState = 0;
@@ -806,7 +830,14 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     });
     await bridge.invokeMethod('bellState', 0);
     await publish();
-    if (delta > 0) await announce();
+    if (delta > 0) {
+      final hasAudio = await announce();
+      if (!automatic && hasAudio && mounted) {
+        setState(() => baoluArrivalPhase = true);
+        await announce();
+        if (mounted) setState(() => baoluArrivalPhase = false);
+      }
+    }
   }
 
   Future<void> start() async {
