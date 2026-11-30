@@ -81,6 +81,7 @@ class BusRoute {
 }
 
 final assetCache = <String, Future<Uint8List?>>{};
+final routeBadgeCache = <String, Future<Uint8List?>>{};
 Future<Uint8List?> asset(String name) => assetCache.putIfAbsent(
   name,
   () => bridge.invokeMethod<Uint8List>('asset', name),
@@ -171,8 +172,8 @@ List<String> routeBadgeAssetCandidates({
   if (routeId.isNotEmpty) ids.add(routeId);
   if (routeLabel.isNotEmpty) ids.add(routeLabel);
 
-  final digits = routeLabel.trim();
-  if (RegExp(r'^\d{3,}$').hasMatch(digits)) {
+  final digits = RegExp(r'^\d+').firstMatch(routeLabel.trim())?.group(0) ?? '';
+  if (digits.length >= 3) {
     final matches =
         routeNumberBadgeIds.where((id) => id.startsWith(digits)).toList()
           ..sort((a, b) {
@@ -190,6 +191,68 @@ Future<Uint8List?> firstAvailableAsset(Iterable<String> paths) async {
     if (bytes != null) return bytes;
   }
   return null;
+}
+
+Color routeNumberColor(String label) {
+  if (label.startsWith('紅')) return const Color(0xffed302e);
+  if (label.startsWith('藍')) return const Color(0xff1688e8);
+  if (label.startsWith('棕')) return const Color(0xffa56b38);
+  if (label.startsWith('綠')) return const Color(0xff2d9c58);
+  if (label.startsWith('橘')) return const Color(0xffff941f);
+  if (label.startsWith('黃')) return const Color(0xffffc928);
+  return const Color(0xffff3030);
+}
+
+Widget routeNumberBadge({
+  required String routeLabel,
+  required String mapId,
+  required String routeId,
+  BoxFit fit = BoxFit.contain,
+  double fallbackFontSize = 150,
+}) {
+  final candidates = routeBadgeAssetCandidates(
+    routeLabel: routeLabel,
+    mapId: mapId,
+    routeId: routeId,
+  );
+  final cacheKey = candidates.join('\u0000');
+  final badgeFuture = routeBadgeCache.putIfAbsent(
+    cacheKey,
+    () => firstAvailableAsset(candidates),
+  );
+  return FutureBuilder<Uint8List?>(
+    future: badgeFuture,
+    builder: (context, snapshot) {
+      final image = snapshot.data;
+      if (image != null) {
+        return Image.memory(image, fit: fit, gaplessPlayback: true);
+      }
+      return ColoredBox(
+        color: Colors.black,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                routeLabel,
+                maxLines: 1,
+                style: TextStyle(
+                  color: routeNumberColor(routeLabel),
+                  fontSize: fallbackFontSize,
+                  fontWeight: FontWeight.w900,
+                  height: 1,
+                  letterSpacing: -3,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 Widget assetImage(String path, {BoxFit fit = BoxFit.contain}) =>
@@ -939,12 +1002,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     await bridge.invokeMethod('bellState', 0);
     await publish();
     if (delta > 0) {
-      final hasAudio = await announce();
-      if (!automatic && hasAudio && mounted) {
-        setState(() => baoluArrivalPhase = true);
-        await announce();
-        if (mounted) setState(() => baoluArrivalPhase = false);
-      }
+      await announce();
     }
   }
 
@@ -1187,7 +1245,12 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
           trailing: SizedBox(
             width: 108,
             height: 66,
-            child: assetImage('phone/maps/${route.mapId}_1.png'),
+            child: routeNumberBadge(
+              routeLabel: route.label,
+              mapId: route.mapId,
+              routeId: route.id,
+              fallbackFontSize: 56,
+            ),
           ),
         ),
         Card(
@@ -2070,15 +2133,6 @@ class StationDisplayState extends State<StationDisplay>
   double start = 0, target = 0;
   int changed = 0;
   final watch = Stopwatch()..start();
-  Color routeBadgeColor(String label) {
-    if (label.startsWith('紅')) return const Color(0xffed302e);
-    if (label.startsWith('藍')) return const Color(0xff1688e8);
-    if (label.startsWith('棕')) return const Color(0xffa56b38);
-    if (label.startsWith('綠')) return const Color(0xff2d9c58);
-    if (label.startsWith('橘')) return const Color(0xffff941f);
-    if (label.startsWith('黃')) return const Color(0xffffc928);
-    return const Color(0xffff3030);
-  }
 
   @override
   void initState() {
@@ -2125,11 +2179,6 @@ class StationDisplayState extends State<StationDisplay>
         if (widget.way == 1 && map.endsWith('0A')) {
           map = '${map.substring(0, map.length - 1)}B';
         }
-        final badgeCandidates = routeBadgeAssetCandidates(
-          routeLabel: routeLabel,
-          mapId: map,
-          routeId: widget.routeLabelOverride == null ? widget.route.id : '',
-        );
         return Center(
           child: SizedBox(
             width: w,
@@ -2151,31 +2200,14 @@ class StationDisplayState extends State<StationDisplay>
                     top: 60 * scale,
                     width: 700 * scale,
                     height: 190 * scale,
-                    child: FutureBuilder<Uint8List?>(
-                      future: firstAvailableAsset(badgeCandidates),
-                      builder: (c, s) => s.data == null
-                          ? ColoredBox(
-                              color: Colors.black,
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: 14 * scale,
-                                  ),
-                                  child: Text(
-                                    routeLabel,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: routeBadgeColor(routeLabel),
-                                      fontSize: 84 * scale,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            )
-                          : Image.memory(s.data!, fit: BoxFit.fill),
+                    child: routeNumberBadge(
+                      routeLabel: routeLabel,
+                      mapId: map,
+                      routeId: widget.routeLabelOverride == null
+                          ? widget.route.id
+                          : '',
+                      fit: BoxFit.fill,
+                      fallbackFontSize: 150 * scale,
                     ),
                   ),
               ],

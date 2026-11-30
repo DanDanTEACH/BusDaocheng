@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    tags: ['0.5']
+    tags: ['0.6']
 permissions:
   actions: read
   contents: write
