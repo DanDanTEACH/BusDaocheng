@@ -942,7 +942,7 @@ public class PhoneActivity extends Activity {
         }catch(Exception e){stopAudio();afterAnnouncement();refresh();Toast.makeText(this,"無法播放此站音檔",Toast.LENGTH_LONG).show();}
     }
     void schedule(){handler.removeCallbacks(blink);if(showing&&visible){handler.postDelayed(blink,500);}}
-    protected void onResume(){super.onResume();stopService(new android.content.Intent(this,WidgetPlaybackService.class));BusWidget.refresh(this);visible=true;if(followsSystemAccent()&&appliedAccent!=accent()){if(showing)renderPlayback();else if(shellTab==0)selection();else if(shellTab==1)showMapsPage();else if(shellTab==2)showEquipment();else showSettings();}schedule();}
+    protected void onResume(){super.onResume();BusWidget.refresh(this);visible=true;if(followsSystemAccent()&&appliedAccent!=accent()){if(showing)renderPlayback();else if(shellTab==0)selection();else if(shellTab==1)showMapsPage();else if(shellTab==2)showEquipment();else showSettings();}schedule();}
     protected void onPause(){setAutomatic(false);stopAudio();visible=false;handler.removeCallbacksAndMessages(null);super.onPause();}
     protected void onDestroy(){handler.removeCallbacksAndMessages(null);super.onDestroy();}
     public void onBackPressed(){if(bellOverlay!=null)closeBellPage();else if(showing)selection();else if(shellTab==3&&settingsSection>=0){settingsSection=-1;showSettings();}else if(shellTab!=0)showTab(0);else super.onBackPressed();}

@@ -1,7 +1,7 @@
 name: bus_daocheng
 description: 公車報站與導乘 Flutter multiplatform application
 publish_to: none
-version: 0.7.0+64
+version: 1.0.0+80
 environment:
   sdk: ^3.14.0
 dependencies:
@@ -11,6 +11,7 @@ dependencies:
     sdk: flutter
   material_ui: ^1.1.0
   audioplayers: ^6.8.1
+  http: ^1.6.0
   shared_preferences: ^2.5.6
   file_selector: ^1.1.0
   geolocator: ^14.1.2
@@ -25,18 +26,23 @@ flutter:
     - assets/phone/audio/
     - assets/phone/lihao_welcome/
     - assets/phone/lihao_prompts/
-    - assets/phone/baolu/
-    - assets/phone/baolu_stations/
-    - assets/phone/baolu_audio.json
     - assets/phone/bells/
     - assets/phone/catalog/
     - assets/phone/external/
     - assets/phone/maps/
     - assets/phone/company_resources/danan/
     - assets/phone/company_resources/danan/audio/
+    - assets/phone/company_resources/danan/audio/prompts/
+    - assets/phone/company_resources/danan/audio/routedata/
     - assets/phone/company_resources/dayou/
     - assets/phone/company_resources/dayou/audio/
+    - assets/phone/company_resources/dayou/audio/prompts/
+    - assets/phone/company_resources/dayou/audio/routedata/
     - assets/phone/company_resources/dadu/
     - assets/phone/company_resources/dadu/audio/
+    - assets/phone/company_resources/dadu/audio/prompts/
+    - assets/phone/company_resources/dadu/audio/routedata/
     - assets/phone/company_resources/dongnan/
     - assets/phone/company_resources/dongnan/audio/
+    - assets/phone/company_resources/dongnan/audio/prompts/
+    - assets/phone/company_resources/dongnan/audio/routedata/

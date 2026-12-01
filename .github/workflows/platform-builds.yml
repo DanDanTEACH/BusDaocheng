@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    tags: ['0.7']
+    tags: ['1.0']
 permissions:
   actions: read
   contents: write
@@ -57,11 +57,22 @@ jobs:
         run: |
           flutter pub get
           flutter build apk --release
+          signer="$(find "${ANDROID_HOME}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -1)"
+          "$signer" sign \
+            --min-sdk-version 23 \
+            --ks "$HOME/.android/debug.keystore" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out build/app/outputs/flutter-apk/app-release-v123.apk \
+            build/app/outputs/flutter-apk/app-release.apk
+          "$signer" verify --min-sdk-version 23 \
+            build/app/outputs/flutter-apk/app-release-v123.apk
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
           name: Bus-Announcement-Guide-${{ github.ref_name }}-android
-          path: flutter_app/build/app/outputs/flutter-apk/app-release.apk
+          path: flutter_app/build/app/outputs/flutter-apk/app-release-v123.apk
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
@@ -88,7 +99,7 @@ jobs:
           cd build/web
           zip -r "../../BusDaocheng-${GITHUB_REF_NAME}-web.zip" .
       - name: Rename APK
-        run: mv release/app-release.apk "release/Bus-Announcement-Guide-${GITHUB_REF_NAME}.apk"
+        run: mv release/app-release-v123.apk "release/Bus-Announcement-Guide-${GITHUB_REF_NAME}.apk"
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
