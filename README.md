@@ -1,4 +1,4 @@
-# 公車報站&導乘 1.0
+# 公車報站&導乘 1.1
 
 選好公車路線與方向，就能顯示站名、手動切站或自動播報。
 
@@ -30,7 +30,7 @@ Android 桌面小工具僅提供 GPS 最近站牌顯示與接近播報。部分�
 
 採用 Flutter 開發，請見 [專案與建置說明](flutter_app/README.md)。
 
-目前版本 **1.0**，後續版本依序遞增。詳細規則見 [VERSIONING.md](VERSIONING.md)。
+目前版本 **1.1**，後續版本依序遞增。詳細規則見 [VERSIONING.md](VERSIONING.md)。
 
 
 

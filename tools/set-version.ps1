@@ -7,6 +7,11 @@ function Get-VersionOrder([string]$value){
  if($value -match '^(?<major>[0-9]+)\.(?<minor>[0-9])$'){return ([int]$Matches.major)*10+([int]$Matches.minor)+9}
  throw "Unsupported product version format: $value"
 }
+function Format-VersionOrder([int]$order){
+ if($order -le 9){return '0.0'+$order}
+ $units=$order-9
+ return [math]::Floor($units/10).ToString()+'.'+($units%10)
+}
 $oldOrder=Get-VersionOrder $old.version
 $newOrder=Get-VersionOrder $Version
 if($newOrder -ne $oldOrder+1){
@@ -22,10 +27,18 @@ foreach($relative in $files){
  $file=Join-Path $root $relative
  $text=[System.IO.File]::ReadAllText($file,[System.Text.Encoding]::UTF8)
  $text=$text.Replace("$($old.flutterVersion)+$($old.build)","$($next.flutterVersion)+$($next.build)")
- $text=$text.Replace($old.version,$Version).Replace($old.flutterVersion,$next.flutterVersion)
  $text=$text.Replace("建置號 $($old.build)","建置號 $($next.build)")
  $text=$text.Replace((($old.flutterVersion.Split('.') -join ',')+','+$old.build),(($next.flutterVersion.Split('.') -join ',')+','+$next.build))
+ $publicPattern='(?<![0-9.])'+[regex]::Escape($old.version)+'(?![0-9.])'
+ $text=[regex]::Replace($text,$publicPattern,[System.Text.RegularExpressions.MatchEvaluator]{param($match)$Version})
+ if($relative -eq 'VERSIONING.md'){
+  $followingVersion=Format-VersionOrder ($newOrder+1)
+  $text=[regex]::Replace($text,'(?m)^目前穩定版本為 .*$',"目前穩定版本為 **$Version**。下一個版本使用 **$followingVersion**，之後依序遞增。")
+  $text=[regex]::Replace($text,'(?m)^- Flutter 與 Apple 平台使用三段式版本：.*$',"- Flutter 與 Apple 平台使用三段式版本：對外版本 $Version 對應 $($next.flutterVersion)。")
+  $text=[regex]::Replace($text,'(?m)^- 版本來源是 `version\.json`。.*$',"- 版本來源是 ``version.json``。目前 $Version 的建置號為 $($next.build)；下一版可執行 ``tools/set-version.ps1 -Version $followingVersion``。")
+ }
  if($relative -eq 'flutter_app/pubspec.yaml'){$text=[regex]::Replace($text,'(?m)^version: .*$',"version: $($next.flutterVersion)+$($next.build)")}
+ if($relative -eq 'flutter_app/ios/Runner.xcodeproj/project.pbxproj'){$text=$text.Replace("MARKETING_VERSION = $($old.flutterVersion);","MARKETING_VERSION = $($next.flutterVersion);")}
  if($relative -eq 'android/AndroidManifest.xml'){$text=[regex]::Replace($text,'versionCode="\d+"',"versionCode=`"$($next.build)`"")}
  [System.IO.File]::WriteAllText($file,$text,[System.Text.UTF8Encoding]::new($false))
 }

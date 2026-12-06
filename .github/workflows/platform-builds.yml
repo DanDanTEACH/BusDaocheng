@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    tags: ['1.0']
+    tags: ['1.1']
 permissions:
   actions: read
   contents: write
@@ -54,13 +54,17 @@ jobs:
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: Build Android APK
         working-directory: flutter_app
+        env:
+          BUS_SIGNING_KEYSTORE: ${{ secrets.BUS_SIGNING_KEYSTORE }}
         run: |
           flutter pub get
           flutter build apk --release
+          test -n "$BUS_SIGNING_KEYSTORE"
+          printf '%s' "$BUS_SIGNING_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/bus-release.keystore"
           signer="$(find "${ANDROID_HOME}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -1)"
           "$signer" sign \
             --min-sdk-version 23 \
-            --ks "$HOME/.android/debug.keystore" \
+            --ks "$RUNNER_TEMP/bus-release.keystore" \
             --ks-key-alias androiddebugkey \
             --ks-pass pass:android --key-pass pass:android \
             --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
@@ -106,6 +110,12 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: 公車報站&導乘 ${{ github.ref_name }}
           generate_release_notes: true
+          body: |
+            1.1 更新 GPS 報站音檔對應，14,196 個站序中有 13,113 個可播放錄音，並修復 Android 與網頁版的 GPS 播放流程。
+
+            Android 1.0 公開版與本版的簽章不同。若手機已安裝 1.0，請先移除舊版，再安裝本版。此後版本將沿用本版簽章。
+
+            網頁版：https://dandanteach.github.io/BusDaocheng/app/
           files: |
             release/Bus-Announcement-Guide-${{ github.ref_name }}.apk
             flutter_app/BusDaocheng-${{ github.ref_name }}-web.zip

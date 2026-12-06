@@ -260,6 +260,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
   List<BusRoute> routes = [];
   List<Map<String, dynamic>> gpsRoutes = [];
   Map<String, dynamic> gpsAudioIndex = {};
+  Map<String, Map<String, dynamic>> gpsRouteAudio = {};
   Map<String, dynamic> recordings = {},
       lihaoRecordings = {},
       external = {},
@@ -303,6 +304,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
   int announcementGeneration = 0;
   int? approachingStationIndex;
   bool gpsMode = false;
+  bool gpsAnnouncementInProgress = false;
   bool gpsDetectMode = false;
   StreamSubscription<Position>? gpsPositionSubscription;
   Timer? gpsDepartureTimer;
@@ -378,6 +380,18 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
       ) as Map<String, dynamic>;
       gpsRoutes = List<Map<String, dynamic>>.from(gpsData['routes']);
       gpsAudioIndex = Map<String, dynamic>.from(gpsData['audio']);
+      gpsRouteAudio = {};
+      for (final company in gpsAudioIndex.keys) {
+        final bundledRoutes = jsonDecode(
+          await rootBundle.loadString(
+            'assets/phone/company_resources/$company/routes.json',
+          ),
+        ) as List;
+        for (final bundledRoute in bundledRoutes) {
+          final entry = Map<String, dynamic>.from(bundledRoute as Map);
+          gpsRouteAudio['$company/${entry['id']}'] = entry;
+        }
+      }
       external = jsonDecode(data['external']);
       prefs = Map<String, dynamic>.from(data['preferences']);
       companyPackageStatus = '已內建大南、大有、大都會、東南路線與音檔';
@@ -513,9 +527,9 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
       gpsDisplayIndex = bestIndex;
       gpsStatus = '$rangeStatus：${bestStop!['name']} · 約 $distance 公尺';
     });
-    if (key != gpsLastAnnouncedKey && !speaking) {
+    if (key != gpsLastAnnouncedKey && !speaking && !gpsAnnouncementInProgress) {
       gpsLastAnnouncedKey = key;
-      unawaited(announceGpsStop(bestRoute, bestStop));
+      unawaited(announceGpsStop(bestRoute, bestStop, bestWay, bestIndex));
     }
   }
 
@@ -666,46 +680,87 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
   Future<void> announceGpsStop(
     Map<String, dynamic> foundRoute,
     Map<String, dynamic> foundStop,
+    int direction,
+    int stationIndex,
   ) async {
-    final company = foundRoute['company'].toString();
-    final station = foundStop['name'].toString();
-    final companyIndex = Map<String, dynamic>.from(
-      (gpsAudioIndex[company] as Map?) ?? const {},
-    );
-    final stationLanguages = stationAudioEntry(companyIndex, station);
-    Uint8List? localCompanyAudio;
-    if (stationLanguages is Map && stationLanguages['zh'] is String) {
-      final source = stationLanguages['zh'] as String;
-      final parts = source.split('/');
-      final bundled = parts.length == 3 && parts.first == 'stations'
-          ? 'audio/${parts[1]}_${parts[2]}'
-          : 'audio/$source';
-      localCompanyAudio = await bridge.invokeMethod<Uint8List>(
-        'companyAssetForCompany',
-        {'company': company, 'path': bundled},
-      );
-    }
-    String? bundledPath;
-    if (localCompanyAudio == null) {
-      final lihao = stationAudioEntry(lihaoRecordings, station);
-      if (lihao is String && await asset('phone/audio/$lihao') != null) {
-        bundledPath = 'phone/audio/$lihao';
+    gpsAnnouncementInProgress = true;
+    try {
+      final company = foundRoute['company'].toString();
+      final station = foundStop['name'].toString();
+      final paths = <String, String>{};
+      final routeData = gpsRouteAudio['$company/${foundRoute['id']}'];
+      final routeDirection = (routeData?['directions'] as Map?)?['$direction'];
+      if (routeDirection is Map) {
+        final officialStops = routeDirection['officialStops'];
+        final stationAudio = routeDirection['stationAudio'];
+        if (officialStops is List && stationAudio is List) {
+          final stopId = foundStop['stopId']?.toString();
+          var matchedIndex = stationIndex;
+          if (matchedIndex >= officialStops.length ||
+              (officialStops[matchedIndex] as Map)['stopId']?.toString() !=
+                  stopId) {
+            matchedIndex = officialStops.indexWhere(
+              (stop) =>
+                  stopId != null &&
+                  (stop as Map)['stopId']?.toString() == stopId,
+            );
+          }
+          if (matchedIndex >= 0 && matchedIndex < stationAudio.length) {
+            final raw = stationAudio[matchedIndex];
+            if (raw is Map) {
+              for (final language in const ['zh', 'tw', 'hk', 'en']) {
+                final file = raw[language];
+                if (file is! String || file.isEmpty) continue;
+                final path = 'phone/company_resources/$company/audio/$file';
+                if (await asset(path) != null) paths[language] = path;
+              }
+            }
+          }
+        }
       }
-    }
-    if (localCompanyAudio == null && bundledPath == null) {
-      if (mounted) setState(() => gpsStatus = '$station · 沒有音檔，僅顯示站名');
-      return;
-    }
-    await playFile('phone/lihao_prompts/approaching.mp3');
-    if (localCompanyAudio != null && stationLanguages is Map) {
-      final source = stationLanguages['zh'] as String;
-      final parts = source.split('/');
-      final bundled = parts.length == 3 && parts.first == 'stations'
-          ? 'audio/${parts[1]}_${parts[2]}'
-          : 'audio/$source';
-      await playCompanyPath(company, bundled);
-    } else if (bundledPath != null) {
-      await playFile(bundledPath);
+      // The GPS name index covers routes without a raw station recording.
+      // Check the selected operator first, then the same named stop elsewhere.
+      for (final candidate in [
+        company,
+        ...gpsAudioIndex.keys.where((c) => c != company),
+      ]) {
+        if (paths.length == 4) break;
+        final index = Map<String, dynamic>.from(
+          (gpsAudioIndex[candidate] as Map?) ?? const {},
+        );
+        final languages = stationAudioEntry(index, station);
+        if (languages is! Map) continue;
+        for (final language in const ['zh', 'tw', 'hk', 'en']) {
+          if (paths.containsKey(language)) continue;
+          final source = languages[language];
+          if (source is! String || source.isEmpty) continue;
+          final parts = source.split('/');
+          final file = parts.length == 3 && parts.first == 'stations'
+              ? '${parts[1]}_${parts[2]}'
+              : source;
+          final path = 'phone/company_resources/$candidate/audio/$file';
+          if (await asset(path) != null) paths[language] = path;
+        }
+      }
+      if (!paths.containsKey('zh')) {
+        final lihao = stationAudioEntry(lihaoRecordings, station);
+        if (lihao is String && await asset('phone/audio/$lihao') != null) {
+          paths['zh'] = 'phone/audio/$lihao';
+        }
+      }
+      if (paths.isEmpty) {
+        if (mounted) setState(() => gpsStatus = '$station · 沒有音檔，僅顯示站名');
+        return;
+      }
+      if (!gpsMode) return;
+      await playFile('phone/lihao_prompts/approaching.mp3');
+      for (final language in const ['zh', 'tw', 'hk', 'en']) {
+        if (!gpsMode) break;
+        final path = paths[language];
+        if (path != null) await playFile(path);
+      }
+    } finally {
+      gpsAnnouncementInProgress = false;
     }
   }
 
@@ -727,7 +782,37 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
       gpsStatus = '正在取得定位…';
     });
     try {
-      await bridge.invokeMethod<bool>('startGpsTracking');
+      if (usesAndroid) {
+        await bridge.invokeMethod<bool>('startGpsTracking');
+      } else {
+        if (!await Geolocator.isLocationServiceEnabled()) {
+          throw PlatformException(code: 'location', message: '請先開啟裝置定位服務');
+        }
+        var permission = await Geolocator.checkPermission();
+        if (permission == LocationPermission.denied) {
+          permission = await Geolocator.requestPermission();
+        }
+        if (permission == LocationPermission.denied ||
+            permission == LocationPermission.deniedForever) {
+          throw PlatformException(code: 'permission', message: '請允許使用定位');
+        }
+        gpsPositionSubscription =
+            Geolocator.getPositionStream(
+              locationSettings: const LocationSettings(
+                accuracy: LocationAccuracy.high,
+                distanceFilter: 5,
+              ),
+            ).listen(
+              (position) => onGpsLocation({
+                'latitude': position.latitude,
+                'longitude': position.longitude,
+                'speed': position.speed,
+              }),
+              onError: (Object error) {
+                if (mounted) setState(() => gpsStatus = 'GPS 定位失敗：$error');
+              },
+            );
+      }
       await SystemChrome.setPreferredOrientations([
         DeviceOrientation.landscapeLeft,
         DeviceOrientation.landscapeRight,
@@ -750,7 +835,12 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
   }
 
   Future<void> stopGps() async {
-    await bridge.invokeMethod('stopGpsTracking');
+    if (usesAndroid) {
+      await bridge.invokeMethod('stopGpsTracking');
+    } else {
+      await gpsPositionSubscription?.cancel();
+      gpsPositionSubscription = null;
+    }
     gpsMode = false;
     gpsLastAnnouncedKey = null;
   }
@@ -831,8 +921,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
     audioGeneration++;
     await bridge.invokeMethod('stop');
     if (gpsMode) {
-      await bridge.invokeMethod('stopGpsTracking');
-      gpsMode = false;
+      await stopGps();
     }
     if (mounted) setState(() => speaking = false);
   }
@@ -1514,11 +1603,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
   Widget equipment(BuildContext c) => ListView(
     padding: const EdgeInsets.all(24),
     children: [
-      header(
-        c,
-        ui('設備', 'Devices'),
-        ui('對外廣播', 'External announcements'),
-      ),
+      header(c, ui('設備', 'Devices'), ui('對外廣播', 'External announcements')),
       Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -2015,7 +2100,7 @@ class BusAppState extends State<BusApp> with WidgetsBindingObserver {
         final lengthSquared = dx * dx + dy * dy;
         final fraction = lengthSquared == 0
             ? 0.0
-            : (-(ax * dx + ay * dy) / lengthSquared).clamp(0.0, 1.0);
+            : (-(ax * dx + ay * dy) / lengthSquared).clamp(0.0, 1.1);
         final x = ax + dx * fraction, y = ay + dy * fraction;
         final distance = x * x + y * y;
         if (distance < bestDistance) {
@@ -2521,7 +2606,7 @@ class StationDisplayState extends State<StationDisplay>
   }
 
   double get column {
-    final t = ((watch.elapsedMilliseconds - changed) / 320).clamp(0.0, 1.0);
+    final t = ((watch.elapsedMilliseconds - changed) / 320).clamp(0.0, 1.1);
     return start + (target - start) * Curves.easeInOut.transform(t);
   }
 
@@ -2567,7 +2652,7 @@ class StationDisplayState extends State<StationDisplay>
         index >= vehicleStartPositions.length) {
       return fallback ?? widget.busVehiclePositions[index];
     }
-    final t = ((now - vehicleChanged) / 30000).clamp(0.0, 1.0);
+    final t = ((now - vehicleChanged) / 30000).clamp(0.0, 1.1);
     return vehicleStartPositions[index] +
         (vehicleTargetPositions[index] - vehicleStartPositions[index]) * t;
   }

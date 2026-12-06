@@ -1,10 +1,10 @@
-# 公車報站&導乘 1.0 — Flutter 多平台專案
+# 公車報站&導乘 1.1 — Flutter 多平台專案
 
 支援 Android、iOS、網頁與 Windows。介面、路線圖、站名動畫、自動切站與一般播放邏輯共用 Dart 程式。
 
 - `lib/main.dart`：主要介面與播放控制。
 - `lib/platform_bridge.dart`：Android 原生橋接，以及其他平台的音效、設定及圖片選擇實作。
-- `lib/version.dart`：顯示版本 1.0。
+- `lib/version.dart`：顯示版本 1.1。
 - `assets/phone/`：共用的 45 條路線、圖片與音檔。
 - `android/`：Android GPS 桌面小工具（最近站牌顯示及接近播報）；不提供手動切站或逐站自動播報。
 - `ios/`、`web/`、`windows/`：各平台工程。
@@ -58,4 +58,4 @@ GitHub Actions 會建置並包成標示 `unsigned` 的 IPA。此 IPA 沒有 Appl
 
 ## 版本
 
-對外顯示 **1.0**；平台內部版本為 **1.0.0+80**，符合 Flutter / Apple 格式，並保持 Android 更新號遞增。後續更新必須同步 [version.json](../version.json) 及 [版本規則](../VERSIONING.md)。
+對外顯示 **1.1**；平台內部版本為 **1.1.0+81**，符合 Flutter / Apple 格式，並保持 Android 更新號遞增。後續更新必須同步 [version.json](../version.json) 及 [版本規則](../VERSIONING.md)。
